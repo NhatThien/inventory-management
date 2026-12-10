@@ -2,6 +2,8 @@
   <div class="language-switcher">
     <button
       class="language-button"
+      :aria-label="localeName"
+      :aria-expanded="isDropdownOpen"
       @click="toggleDropdown"
       @blur="handleBlur"
     >
@@ -94,54 +96,61 @@ const selectLanguage = (locale) => {
 }
 
 .language-button {
+  width: 100%;
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.5rem 0.875rem;
-  background: white;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
+  gap: var(--space-3);
+  height: var(--control-height);
+  padding: 0 var(--space-3);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background var(--transition);
   font-family: inherit;
-  font-size: 0.875rem;
-  color: #334155;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
 }
 
 .language-button:hover {
-  background: #f8fafc;
-  border-color: #cbd5e1;
+  background: var(--color-surface-muted);
+  color: var(--color-text);
 }
 
 .globe-icon {
-  color: #64748b;
   flex-shrink: 0;
 }
 
 .language-label {
   font-weight: 500;
+  flex: 1;
+  text-align: left;
 }
 
 .chevron {
-  color: #64748b;
-  transition: transform 0.2s ease;
+  transition: transform var(--transition);
   flex-shrink: 0;
 }
 
-.chevron-open {
+/* Sidebar footer sits at the bottom, so the chevron points up and the menu opens upward */
+.chevron:not(.chevron-open) {
   transform: rotate(180deg);
+}
+
+.chevron-open {
+  transform: none;
 }
 
 .dropdown-menu {
   position: absolute;
-  top: calc(100% + 0.5rem);
-  right: 0;
-  min-width: 160px;
-  background: white;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
-  z-index: 1000;
+  bottom: calc(100% + var(--space-2));
+  left: 0;
+  min-width: 100%;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  z-index: 400;
   overflow: hidden;
 }
 
@@ -150,26 +159,26 @@ const selectLanguage = (locale) => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.75rem 1rem;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
   background: none;
   border: none;
   text-align: left;
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition: background var(--transition);
   font-family: inherit;
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   font-weight: 500;
-  color: #334155;
+  color: var(--color-text-body);
 }
 
 .dropdown-item:hover {
-  background: #f8fafc;
+  background: var(--color-surface-muted);
 }
 
 .dropdown-item.active {
-  background: #eff6ff;
-  color: #2563eb;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
 }
 
 .language-name {
@@ -177,7 +186,33 @@ const selectLanguage = (locale) => {
 }
 
 .check-icon {
-  color: #2563eb;
+  color: var(--color-accent);
   flex-shrink: 0;
+}
+</style>
+
+<!-- Unscoped on purpose: scoped :global() descendant selectors inside @media compiled incorrectly
+     (the descendant was dropped and the whole shell got display:none). Selectors are prefixed with .language-switcher. -->
+<style>
+/* Collapsed rail (desktop only): icon-only button, menu opens sideways so the 68px rail never clips it */
+@media (min-width: 901px) {
+  .app-shell.collapsed .language-switcher .language-button {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .app-shell.collapsed .language-switcher .language-label {
+    display: none;
+  }
+
+  .app-shell.collapsed .language-switcher .chevron {
+    display: none;
+  }
+
+  .app-shell.collapsed .language-switcher .dropdown-menu {
+    bottom: 0;
+    left: calc(100% + var(--space-2));
+    min-width: 10rem;
+  }
 }
 </style>
