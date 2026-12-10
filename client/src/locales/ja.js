@@ -6,6 +6,7 @@ export default {
     orders: '注文',
     finance: '財務',
     demandForecast: '需要予測',
+    restocking: '補充',
     companyName: '触媒コンポーネンツ',
     subtitle: '在庫管理システム'
   },
@@ -112,6 +113,12 @@ export default {
     onTimeDelivery: '定時配達',
     itemsCount: '{count}件',
     quantity: '数量',
+    submittedOrders: '送信済み注文',
+    submittedTable: {
+      leadTime: 'リードタイム',
+      submittedDate: '送信日'
+    },
+    days: '{count} 日',
     table: {
       orderNumber: '注文番号',
       orderId: '注文ID',
@@ -185,6 +192,32 @@ export default {
       change: '変化',
       trend: 'トレンド',
       period: '期間'
+    }
+  },
+
+  // 補充
+  restocking: {
+    title: '補充',
+    description: '予算内で予測不足分に対する推奨購入を表示します',
+    budget: '予算',
+    totalCost: '合計費用',
+    remainingBudget: '残り予算',
+    recommendedItems: '推奨品目',
+    empty: 'この予算で購入できる品目はありません。',
+    placeOrder: '注文する',
+    placing: '注文中...',
+    loadError: '推奨の読み込みに失敗しました',
+    orderError: '注文に失敗しました',
+    orderSuccess: '注文 {orderNumber} を送信しました。',
+    deliveryInfo: '納品予定日 {date}（リードタイム {days} 日）',
+    table: {
+      sku: 'SKU',
+      name: '名称',
+      onHand: '在庫数',
+      forecast: '予測',
+      shortfall: '不足数',
+      unitCost: '単価',
+      lineCost: '明細金額'
     }
   },
 

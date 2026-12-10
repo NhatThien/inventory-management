@@ -1,8 +1,10 @@
+import threading
+from datetime import datetime, timedelta
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from typing import List, Optional
 from pydantic import BaseModel
-from mock_data import inventory_items, orders, demand_forecasts, backlog_items, spending_summary, monthly_spending, category_spending, recent_transactions, purchase_orders
+from mock_data import inventory_items, orders, demand_forecasts, backlog_items, spending_summary, monthly_spending, category_spending, recent_transactions, purchase_orders, avg_lead_time_days
 
 app = FastAPI(title="Factory Inventory Management System")
 
@@ -80,6 +82,9 @@ class Order(BaseModel):
     actual_delivery: Optional[str] = None
     warehouse: Optional[str] = None
     category: Optional[str] = None
+    # Set only on orders placed from the Restocking tab
+    source: Optional[str] = None
+    lead_time_days: Optional[int] = None
 
 class DemandForecast(BaseModel):
     id: str
@@ -204,7 +209,8 @@ def get_dashboard_summary(
         "low_stock_items": low_stock_items,
         "pending_orders": pending_orders,
         "total_backlog_items": total_backlog_items,
-        "total_orders_value": sum(order["total_value"] for order in filtered_orders)
+        # Restocking orders are purchases, not sales, so they are excluded from revenue
+        "total_orders_value": sum(order["total_value"] for order in filtered_orders if order.get("source") != "restocking")
     }
 
 @app.get("/api/spending/summary")
@@ -234,6 +240,8 @@ def get_quarterly_reports():
     quarters = {}
 
     for order in orders:
+        if order.get('source') == 'restocking':
+            continue  # Purchases, not sales
         order_date = order.get('order_date', '')
         # Determine quarter
         if '2025-01' in order_date or '2025-02' in order_date or '2025-03' in order_date:
@@ -279,6 +287,8 @@ def get_monthly_trends():
     months = {}
 
     for order in orders:
+        if order.get('source') == 'restocking':
+            continue  # Purchases, not sales
         order_date = order.get('order_date', '')
         if not order_date:
             continue
@@ -303,6 +313,143 @@ def get_monthly_trends():
     result = list(months.values())
     result.sort(key=lambda x: x['month'])
     return result
+
+# Restocking models
+class RestockingRecommendation(BaseModel):
+    sku: str
+    name: str
+    quantity_on_hand: int
+    forecasted_demand: int
+    shortfall: int
+    unit_cost: float
+    line_cost: float
+
+class RestockingRecommendations(BaseModel):
+    budget: float
+    total_cost: float
+    remaining_budget: float
+    items: List[RestockingRecommendation]
+
+class RestockingOrderItem(BaseModel):
+    sku: str
+    quantity: int
+
+class RestockingOrderRequest(BaseModel):
+    items: List[RestockingOrderItem]
+
+# Restocking order statuses that still count as units on the way
+OPEN_RESTOCKING_STATUSES = ("Processing", "Shipped", "Backordered")
+
+# Serializes id assignment and append so concurrent POSTs cannot share an id
+_restocking_lock = threading.Lock()
+
+# Restocking endpoints
+@app.get("/api/restocking/recommendations", response_model=RestockingRecommendations)
+def get_restocking_recommendations(budget: float):
+    """Recommend forecast items to restock, largest shortfall first, within a budget.
+
+    shortfall = forecasted_demand - quantity_on_hand (only when positive).
+    Items that do not fit the remaining budget are skipped.
+    """
+    if budget < 0:
+        raise HTTPException(status_code=400, detail="Budget must be zero or greater")
+
+    inventory_by_sku = {item['sku']: item for item in inventory_items}
+
+    # Units already on open restocking orders count toward the demand, so the
+    # same shortfall is not ordered twice
+    open_quantity = {}
+    for order in orders:
+        if order.get('source') == 'restocking' and order.get('status') in OPEN_RESTOCKING_STATUSES:
+            for line in order['items']:
+                open_quantity[line['sku']] = open_quantity.get(line['sku'], 0) + line['quantity']
+
+    candidates = []
+    for forecast in demand_forecasts:
+        item = inventory_by_sku.get(forecast['item_sku'])
+        if not item:
+            continue
+        covered = item['quantity_on_hand'] + open_quantity.get(item['sku'], 0)
+        shortfall = max(0, forecast['forecasted_demand'] - covered)
+        if shortfall == 0:
+            continue
+        candidates.append(RestockingRecommendation(
+            sku=item['sku'],
+            name=item['name'],
+            quantity_on_hand=item['quantity_on_hand'],
+            forecasted_demand=forecast['forecasted_demand'],
+            shortfall=shortfall,
+            unit_cost=item['unit_cost'],
+            line_cost=round(shortfall * item['unit_cost'], 2),
+        ))
+
+    candidates.sort(key=lambda c: c.shortfall, reverse=True)
+
+    selected = []
+    remaining = budget
+    for candidate in candidates:
+        if candidate.line_cost <= remaining:
+            selected.append(candidate)
+            remaining -= candidate.line_cost
+
+    total_cost = round(sum(c.line_cost for c in selected), 2)
+    return RestockingRecommendations(
+        budget=budget,
+        total_cost=total_cost,
+        remaining_budget=round(budget - total_cost, 2),
+        items=selected,
+    )
+
+@app.post("/api/restocking/orders", response_model=Order, status_code=201)
+def place_restocking_order(request: RestockingOrderRequest):
+    """Create an order from the Restocking tab and add it to the in-memory orders list.
+
+    Expected delivery = now + average historical lead time. Resets on server restart.
+    """
+    if not request.items:
+        raise HTTPException(status_code=400, detail="Order must contain at least one item")
+
+    inventory_by_sku = {item['sku']: item for item in inventory_items}
+
+    lines = []
+    total_value = 0.0
+    for line in request.items:
+        if line.quantity < 1:
+            raise HTTPException(status_code=400, detail=f"Quantity for {line.sku} must be at least 1")
+        item = inventory_by_sku.get(line.sku)
+        if not item:
+            raise HTTPException(status_code=404, detail=f"SKU {line.sku} not found")
+        total_value += line.quantity * item['unit_cost']
+        lines.append({
+            "sku": item['sku'],
+            "name": item['name'],
+            "quantity": line.quantity,
+            "unit_price": item['unit_cost'],
+        })
+
+    now = datetime.now().replace(microsecond=0)
+    # Warehouse and category come from the first line so the order matches
+    # the Orders tab filters. Multi-warehouse orders show the first line's warehouse.
+    first_item = inventory_by_sku[request.items[0].sku]
+
+    with _restocking_lock:
+        next_id = max((int(o['id']) for o in orders if str(o['id']).isdigit()), default=0) + 1
+        order = {
+            "id": str(next_id),
+            "order_number": f"RST-{next_id:04d}",
+            "customer": "Internal Restocking",
+            "items": lines,
+            "status": "Processing",
+            "order_date": now.isoformat(),
+            "expected_delivery": (now + timedelta(days=avg_lead_time_days)).isoformat(),
+            "total_value": round(total_value, 2),
+            "warehouse": first_item['warehouse'],
+            "category": first_item['category'],
+            "source": "restocking",
+            "lead_time_days": avg_lead_time_days,
+        }
+        orders.append(order)
+    return order
 
 if __name__ == "__main__":
     import uvicorn

@@ -27,6 +27,36 @@
         </div>
       </div>
 
+      <div v-if="restockingOrders.length > 0" class="card submitted-card">
+        <div class="card-header">
+          <h3 class="card-title">{{ t('orders.submittedOrders') }} ({{ restockingOrders.length }})</h3>
+        </div>
+        <div class="table-container">
+          <table class="submitted-table">
+            <thead>
+              <tr>
+                <th>{{ t('orders.table.orderNumber') }}</th>
+                <th>{{ t('orders.table.items') }}</th>
+                <th>{{ t('orders.table.totalValue') }}</th>
+                <th>{{ t('orders.submittedTable.submittedDate') }}</th>
+                <th>{{ t('orders.table.expectedDelivery') }}</th>
+                <th>{{ t('orders.submittedTable.leadTime') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="order in restockingOrders" :key="order.id">
+                <td><strong>{{ order.order_number }}</strong></td>
+                <td>{{ order.items.length }}</td>
+                <td><strong>{{ formatUsd(order.total_value) }}</strong></td>
+                <td>{{ formatDate(order.order_date) }}</td>
+                <td>{{ formatDate(order.expected_delivery) }}</td>
+                <td>{{ t('orders.days', { count: order.lead_time_days ?? '-' }) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
       <div class="card">
         <div class="card-header">
           <h3 class="card-title">{{ t('orders.allOrders') }} ({{ orders.length }})</h3>
@@ -83,6 +113,7 @@ import { ref, onMounted, watch, computed } from 'vue'
 import { api } from '../api'
 import { useFilters } from '../composables/useFilters'
 import { useI18n } from '../composables/useI18n'
+import { formatCurrencyWithDecimals } from '../utils/currency'
 
 export default {
   name: 'Orders',
@@ -92,6 +123,10 @@ export default {
     const currencySymbol = computed(() => {
       return currentCurrency.value === 'JPY' ? '¥' : '$'
     })
+    // Restocking totals are always USD, matching the Restocking tab budget
+    const formatUsd = (value) => {
+      return formatCurrencyWithDecimals(Number.isFinite(value) ? value : 0, 'USD', 2)
+    }
     const loading = ref(true)
     const error = ref(null)
     const orders = ref([])
@@ -129,6 +164,9 @@ export default {
       loadOrders()
     })
 
+    // Restocking orders come from the same loaded list (no extra API call)
+    const restockingOrders = computed(() => orders.value.filter(order => order.source === 'restocking'))
+
     const getOrdersByStatus = (status) => {
       return orders.value.filter(order => order.status === status)
     }
@@ -146,7 +184,9 @@ export default {
     const formatDate = (dateString) => {
       const { currentLocale } = useI18n()
       const locale = currentLocale.value === 'ja' ? 'ja-JP' : 'en-US'
-      return new Date(dateString).toLocaleDateString(locale, {
+      const date = new Date(dateString)
+      if (isNaN(date.getTime())) return '-'
+      return date.toLocaleDateString(locale, {
         year: 'numeric',
         month: 'short',
         day: 'numeric'
@@ -160,10 +200,12 @@ export default {
       loading,
       error,
       orders,
+      restockingOrders,
       getOrdersByStatus,
       getOrderStatusClass,
       formatDate,
       currencySymbol,
+      formatUsd,
       translateProductName,
       translateCustomerName
     }
@@ -172,35 +214,41 @@ export default {
 </script>
 
 <style scoped>
-/* Fixed table layout to prevent column shifting */
+.submitted-card {
+  margin-bottom: var(--space-6);
+}
+
+/* Fixed table layout to prevent column shifting. min-width keeps the columns
+   readable on narrow screens; .table-container scrolls instead of the page. */
 .orders-table {
   table-layout: fixed;
   width: 100%;
+  min-width: 56rem;
 }
 
 /* Column widths */
 .col-order-number {
-  width: 130px;
+  width: 8rem;
 }
 
 .col-customer {
-  width: 180px;
+  width: 11rem;
 }
 
 .col-items {
-  width: 200px;
+  width: 12.5rem;
 }
 
 .col-status {
-  width: 130px;
+  width: 8rem;
 }
 
 .col-date {
-  width: 140px;
+  width: 8.75rem;
 }
 
 .col-value {
-  width: 120px;
+  width: 7.5rem;
 }
 
 /* Items details styling */
@@ -210,7 +258,7 @@ export default {
 
 .items-summary {
   cursor: pointer;
-  color: #3b82f6;
+  color: var(--color-accent);
   font-weight: 500;
   list-style: none;
   user-select: none;
@@ -224,9 +272,9 @@ export default {
 .items-summary::before {
   content: '▶';
   display: inline-block;
-  margin-right: 0.375rem;
-  font-size: 0.75rem;
-  transition: transform 0.2s;
+  margin-right: var(--space-1);
+  font-size: var(--text-xs);
+  transition: transform var(--transition);
 }
 
 .items-details[open] .items-summary::before {
@@ -234,32 +282,34 @@ export default {
 }
 
 .items-summary:hover {
-  color: #2563eb;
+  color: var(--color-accent-hover);
   text-decoration: underline;
 }
 
-/* Dropdown container */
+/* Dropdown container.
+   z-index 10 only needs to beat sibling table rows. It stays well below the
+   sidebar (50), topbar (100) and modals (2000), so it cannot overlap them. */
 .items-dropdown {
   position: absolute;
   top: 100%;
   left: 0;
-  margin-top: 0.5rem;
-  background: white;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
-  padding: 0.75rem;
+  margin-top: var(--space-2);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  padding: var(--space-3);
   z-index: 10;
-  min-width: 300px;
-  max-width: 400px;
+  min-width: min(18.75rem, 80vw);
+  max-width: 25rem;
 }
 
 .item-entry {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
-  padding: 0.5rem;
-  border-bottom: 1px solid #f1f5f9;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--color-surface-muted);
 }
 
 .item-entry:last-child {
@@ -267,13 +317,13 @@ export default {
 }
 
 .item-name {
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   font-weight: 500;
-  color: #0f172a;
+  color: var(--color-text);
 }
 
 .item-meta {
-  font-size: 0.813rem;
-  color: #64748b;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
 }
 </style>
